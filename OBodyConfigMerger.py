@@ -2,13 +2,15 @@ import json
 import os
 import re
 from collections import OrderedDict
+import traceback
+import textwrap
 
 import mobase
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QMainWindow, QVBoxLayout, QComboBox, QDialog, QDialogButtonBox
+from PyQt6.QtWidgets import QMainWindow, QVBoxLayout, QComboBox, QDialog, QDialogButtonBox, QMessageBox
 from mobase.widgets import TaskDialog
 
-PLUGIN_PATTERN = r"""^(?!.*(PRN|AUX|NUL|CO(N|M[0-9¹²³])|LPT[0-9¹²³]|[<>:"/\|?*]))(?=\S)(?=.+\S\.es[plm]$).*"""
+PLUGIN_PATTERN = r"""^(?!.*(PRN|AUX|NUL|CO(N|M[0-9¹²³])|LPT[0-9¹²³]|[<>:"/\|?*]))(?=\S)(?=.+\.es[plm]$).*"""
 FORM_ID_PATTERN = r'(?i)\b(?:[0-9a-f]{1,8})\b'
 PLUGIN_PATTERN_2 = r'^(.+)(\.(?i:esp|esm|esl))$'
 
@@ -69,7 +71,7 @@ class OBodyConfigMerger(mobase.IPluginTool):
         return "A plugin to find and combine OBody configs within all active mods."
 
     def version(self):
-        return mobase.VersionInfo(1, 3, 3, mobase.ReleaseType.BETA)
+        return mobase.VersionInfo(1, 3, 4, mobase.ReleaseType.BETA)
 
     def settings(self):
         return []
@@ -105,15 +107,16 @@ class OBodyConfigMerger(mobase.IPluginTool):
                 selected_mod_name = selected_option
 
             combined_data = self.find_and_combine_json_files(folder_name, filename_to_find, selected_mod_name)
+            if combined_data is not None:
+                output_file = os.path.join(output_path, filename_to_find)
+                os.makedirs(output_path, exist_ok=True)
 
-            output_file = os.path.join(output_path, filename_to_find)
-            os.makedirs(output_path, exist_ok=True)
-
-            self.save_combined_json(combined_data, output_file)
-            self.log("\n\n")
-            self.log(f"Combined JSON data saved to:\n'{output_file}'")
-            self.show_popup_done()
-            self._organizer.refresh()
+                self.save_combined_json(combined_data, output_file)
+                self.log("\n\n")
+                self.log(f"Combined JSON data saved to:\n'{output_file}'")
+                self.show_popup_done()
+                self._organizer.refresh()
+            self.details = []
 
         select_mod_dialog = SelectDestinationDialog(active_mods, on_destination_selected, self._parentWidget)
         select_mod_dialog.show()
@@ -126,6 +129,31 @@ class OBodyConfigMerger(mobase.IPluginTool):
         dialog = TaskDialog(title="OBodyConfigMerger Finished", main="Successfully merged all configs!")
         dialog.setContent(self.details[-1])
         dialog.setDetails("\n".join(self.details))
+        dialog.exec()
+
+    def show_error_dialog(self, exc, filepath, modname):
+        stacktrace = traceback.format_exc()
+        next_steps = (
+            "• Make sure the file is a valid JSON file.\n"
+            "• Validate it using an online JSON validator:\n"
+            "  https://jsonlint.com/"
+        )
+        dialog = TaskDialog(
+            title="Plugin Error",
+            main="Failed to load JSON file",
+            icon=QMessageBox.Icon.Critical,
+        )
+        dialog.setContent(
+            f"<pre>Mod:\n{modname}\n\n"
+            f"File:\n{textwrap.fill(filepath, width=80)}\n\n"
+            f"Error:\n{textwrap.fill(str(exc), width=80)}</pre>"
+        )
+        dialog.setDetails(
+            "Suggested next steps:\n"
+            f"{next_steps}\n\n"
+            "Stack trace:\n"
+            f"{stacktrace}"
+        )
         dialog.exec()
 
     def _ouiiCallback(self, main_window: "QMainWindow"):
@@ -146,10 +174,14 @@ class OBodyConfigMerger(mobase.IPluginTool):
             file_path = os.path.join(folder_path, filename)
             if os.path.exists(file_path):
                 self.log(f"\n\nOBody config found in: {file_path}")
-                with open(file_path, 'r', encoding='utf-8') as file:
-                    json_data = json.load(file, object_pairs_hook=OrderedDict)
-                    self.log(f"Merging {mod}...")
-                    self.merge_dicts(combined_data, json_data)
+                try:
+                    with open(file_path, 'r', encoding='utf-8-sig') as file:
+                        json_data = json.load(file, object_pairs_hook=OrderedDict)
+                        self.log(f"Merging {mod}...")
+                        self.merge_dicts(combined_data, json_data)
+                except Exception as e:
+                    self.show_error_dialog(e, file_path, mod)
+                    return None
         return combined_data
 
     def clean_value_list(self, value_list, key):
