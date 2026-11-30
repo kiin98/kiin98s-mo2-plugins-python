@@ -7,7 +7,7 @@ import textwrap
 
 import mobase
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QMainWindow, QVBoxLayout, QComboBox, QDialog, QDialogButtonBox, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QComboBox, QDialog, QDialogButtonBox, QMessageBox
 from mobase.widgets import TaskDialog
 
 PLUGIN_PATTERN = r"""^(?!.*(PRN|AUX|NUL|CO(N|M[0-9¹²³])|LPT[0-9¹²³]|[<>:"/\|?*]))(?=\S)(?=.+\.es[plm]$).*"""
@@ -16,6 +16,9 @@ PLUGIN_PATTERN_2 = r'^(.+)(\.(?i:esp|esm|esl))$'
 
 
 class SelectDestinationDialog(QDialog):
+    def __tr(self, text: str) -> str:
+        return QApplication.translate("SelectDestinationDialog", text)
+
     def __init__(self, active_mods, callback, parent):
         super().__init__(parent)
         self.active_mods = active_mods
@@ -23,14 +26,20 @@ class SelectDestinationDialog(QDialog):
         self.init_ui()
 
     def init_ui(self):
-        self.setWindowTitle('Select Destination')
+        self.setWindowTitle(self.__tr("Select Destination"))
 
         layout = QVBoxLayout()
 
         self.combo_box = QComboBox()
-        self.combo_box.addItem("<Overwrite Directory>")
-        self.combo_box.addItem("<Create new mod: OBody Config Overwrite>")
-        self.combo_box.addItems(self.active_mods)
+        self.combo_box.addItem(
+            self.__tr("<Overwrite Directory>"), ("overwrite", None)
+        )
+        self.combo_box.addItem(
+            self.__tr("<Create new mod: OBody Config Overwrite>"),
+            ("create", None),
+        )
+        for mod in self.active_mods:
+            self.combo_box.addItem(mod, ("mod", mod))
         layout.addWidget(self.combo_box)
 
         self.buttonBox = QDialogButtonBox()
@@ -42,13 +51,15 @@ class SelectDestinationDialog(QDialog):
         self.setLayout(layout)
 
     def accept(self):
-        selected_mod = self.combo_box.currentText()
-        self.callback(selected_mod)
+        self.callback(self.combo_box.currentData())
         super().accept()
 
 
 class OBodyConfigMerger(mobase.IPluginTool):
     _organizer: mobase.IOrganizer
+
+    def __tr(self, text: str) -> str:
+        return QApplication.translate("OBodyConfigMerger", text)
 
     def __init__(self):
         super().__init__()
@@ -68,10 +79,10 @@ class OBodyConfigMerger(mobase.IPluginTool):
         return "kiin98"
 
     def description(self):
-        return "A plugin to find and combine OBody configs within all active mods."
+        return self.__tr("A plugin to find and combine OBody configs within all active mods.")
 
     def version(self):
-        return mobase.VersionInfo(1, 3, 4, mobase.ReleaseType.BETA)
+        return mobase.VersionInfo(1, 3, 5, mobase.ReleaseType.BETA)
 
     def settings(self):
         return []
@@ -83,7 +94,7 @@ class OBodyConfigMerger(mobase.IPluginTool):
         return "OBodyConfigMerger"
 
     def tooltip(self):
-        return "A plugin to find and combine OBody configs within all active mods."
+        return self.__tr("A plugin to find and combine OBody configs within all active mods.")
 
     def display(self):
         active_mods = self.list_active_mods()
@@ -94,17 +105,20 @@ class OBodyConfigMerger(mobase.IPluginTool):
             filename_to_find = "OBody_presetDistributionConfig.json"
 
             selected_mod_name = None
-            if selected_option == "<Overwrite Directory>":
+            destination, mod_name = selected_option
+            if destination == "overwrite":
                 output_path = os.path.join(self._organizer.overwritePath(), "SKSE", "Plugins")
-            elif selected_option == "<Create new mod: OBody Config Overwrite>":
+            elif destination == "create":
                 if self.new_mod_name not in self._organizer.modList().allModsByProfilePriority():
                     guessed_data = mobase.GuessedString(self.new_mod_name)
                     new_mod = self._organizer.createMod(guessed_data)
                 output_path = os.path.join(self._organizer.modsPath(), self.new_mod_name, "SKSE", "Plugins")
                 selected_mod_name = self.new_mod_name
+            elif destination == "mod":
+                output_path = os.path.join(self._organizer.modsPath(), mod_name, "SKSE", "Plugins")
+                selected_mod_name = mod_name
             else:
-                output_path = os.path.join(self._organizer.modsPath(), selected_option, "SKSE", "Plugins")
-                selected_mod_name = selected_option
+                raise ValueError(f"Unknown destination: {destination}")
 
             combined_data = self.find_and_combine_json_files(folder_name, filename_to_find, selected_mod_name)
             if combined_data is not None:
@@ -113,7 +127,7 @@ class OBodyConfigMerger(mobase.IPluginTool):
 
                 self.save_combined_json(combined_data, output_file)
                 self.log("\n\n")
-                self.log(f"Combined JSON data saved to:\n'{output_file}'")
+                self.log(self.__tr("Combined JSON data saved to:\n'{path}'").format(path=output_file))
                 self.show_popup_done()
                 self._organizer.refresh()
             self.details = []
@@ -126,33 +140,35 @@ class OBodyConfigMerger(mobase.IPluginTool):
         self.details.append(msg)
 
     def show_popup_done(self):
-        dialog = TaskDialog(title="OBodyConfigMerger Finished", main="Successfully merged all configs!")
+        dialog = TaskDialog(
+            title=self.__tr("OBodyConfigMerger Finished"),
+            main=self.__tr("Successfully merged all configs!"),
+        )
         dialog.setContent(self.details[-1])
         dialog.setDetails("\n".join(self.details))
         dialog.exec()
 
     def show_error_dialog(self, exc, filepath, modname):
         stacktrace = traceback.format_exc()
-        next_steps = (
-            "• Make sure the file is a valid JSON file.\n"
-            "• Validate it using an online JSON validator:\n"
+        next_steps = self.__tr(
+            "{bullet} Make sure the file is a valid JSON file.\n"
+            "{bullet} Validate it using an online JSON validator:\n"
             "  https://jsonlint.com/"
-        )
+        ).format(bullet="•")
         dialog = TaskDialog(
-            title="Plugin Error",
-            main="Failed to load JSON file",
+            title=self.__tr("Plugin Error"),
+            main=self.__tr("Failed to load JSON file"),
             icon=QMessageBox.Icon.Critical,
         )
         dialog.setContent(
-            f"<pre>Mod:\n{modname}\n\n"
-            f"File:\n{textwrap.fill(filepath, width=80)}\n\n"
-            f"Error:\n{textwrap.fill(str(exc), width=80)}</pre>"
+            self.__tr(
+                "<pre>Mod:\n{mod}\n\nFile:\n{file}\n\nError:\n{error}</pre>"
+            ).format(mod=modname, file=textwrap.fill(filepath, width=80), error=textwrap.fill(str(exc), width=80))
         )
         dialog.setDetails(
-            "Suggested next steps:\n"
-            f"{next_steps}\n\n"
-            "Stack trace:\n"
-            f"{stacktrace}"
+            self.__tr(
+                "Suggested next steps:\n{steps}\n\nStack trace:\n{trace}"
+            ).format(steps=next_steps, trace=stacktrace)
         )
         dialog.exec()
 
@@ -173,11 +189,11 @@ class OBodyConfigMerger(mobase.IPluginTool):
             folder_path = os.path.join(self._organizer.modsPath(), mod, folder_name)
             file_path = os.path.join(folder_path, filename)
             if os.path.exists(file_path):
-                self.log(f"\n\nOBody config found in: {file_path}")
+                self.log(self.__tr("\n\nOBody config found in: {path}").format(path=file_path))
                 try:
                     with open(file_path, 'r', encoding='utf-8-sig') as file:
                         json_data = json.load(file, object_pairs_hook=OrderedDict)
-                        self.log(f"Merging {mod}...")
+                        self.log(self.__tr("Merging {mod}...").format(mod=mod))
                         self.merge_dicts(combined_data, json_data)
                 except Exception as e:
                     self.show_error_dialog(e, file_path, mod)
@@ -189,12 +205,14 @@ class OBodyConfigMerger(mobase.IPluginTool):
         for item in value_list:
             item = item.strip()
             if item == "":
-                self.log(f"    Removed Empty String in: {key}")
+                self.log(self.__tr("    Removed Empty String in: {key}").format(key=key))
                 continue
             if key in ["blacklistedNpcsPluginFemale", "blacklistedNpcsPluginMale",
                        "blacklistedOutfitsFromORefitPlugin"]:
                 if not re.fullmatch(PLUGIN_PATTERN, item):
-                    self.log(f"    Removed Invalid Plugin Name in {key}: {item}")
+                    self.log(self.__tr(
+                        "    Removed Invalid Plugin Name in {key}: {item}"
+                    ).format(key=key, item=item))
                     continue
             elif re.fullmatch(FORM_ID_PATTERN, item):
                 item = self.fix_form_id(item)
@@ -206,7 +224,7 @@ class OBodyConfigMerger(mobase.IPluginTool):
         new_key = match.group(0).zfill(8)
         new_key = new_key.upper()
         if new_key != hex_string:
-            self.log(f"    Renamed FormID {hex_string} to {new_key}")
+            self.log(self.__tr("    Renamed FormID {old} to {new}").format(old=hex_string, new=new_key))
         return new_key
 
     def clean_dict(self, d):
@@ -218,7 +236,9 @@ class OBodyConfigMerger(mobase.IPluginTool):
                 if new_key == "":
                     continue
                 if key == "blacklistedRaces":
-                    self.log(f"   Deprecated key: {key}, replaced with blacklistedRacesFemale, blacklistedRacesMale")
+                    self.log(self.__tr(
+                        "   Deprecated key: {key}, replaced with blacklistedRacesFemale, blacklistedRacesMale",
+                    ).format(key=key))
                     new_key = "blacklistedRacesFemale"
                     cleaned_dict["blacklistedRacesMale"] = self.clean_value_list(value, "blacklistedRacesMale")
                 elif re.fullmatch(PLUGIN_PATTERN_2, key):
@@ -227,7 +247,7 @@ class OBodyConfigMerger(mobase.IPluginTool):
                     ending = match.group(2)
                     new_key = f"{name}{ending.lower()}"
                     if new_key != key:
-                        self.log(f"Setting {key} to {new_key}")
+                        self.log(self.__tr("Setting {old} to {new}").format(old=key, new=new_key))
                 elif re.fullmatch(FORM_ID_PATTERN, key):
                    new_key = self.fix_form_id(key)
 
@@ -246,14 +266,16 @@ class OBodyConfigMerger(mobase.IPluginTool):
         for key, value in dict2.items():
             if key in dict1:
                 if isinstance(dict1[key], OrderedDict) and isinstance(value, OrderedDict):
-                    self.log(f"Merging nested dictionary for key: {key}")
+                    self.log(self.__tr("Merging nested dictionary for key: {key}").format(key=key))
                     self.merge_dicts(dict1[key], value)
                 elif isinstance(dict1[key], list) and isinstance(value, list):
-                    self.log(f"    Extending list for key: {key}")
+                    self.log(self.__tr("    Extending list for key: {key}").format(key=key))
                     combined_list = dict1[key] + value
                     dict1[key] = list(OrderedDict.fromkeys(combined_list))
                 else:
-                    self.log(f"Overwriting {key}: {dict1[key]} with {dict2[key]}")
+                    self.log(self.__tr("Overwriting {key}: {old} with {new}").format(
+                        key=key, old=dict1[key], new=dict2[key]
+                    ))
                     dict1[key] = value
             else:
                 dict1[key] = value
